@@ -1,0 +1,12 @@
+{
+  "name": "grocery-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "아이폰 Safari용 장보기 리스트 PWA (빌드/의존성 없음)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "icons": "node tools/make-icons.js",
+    "serve": "npx --yes http-server . -a 0.0.0.0 -p 8080 -c-1"
+  }
+}
