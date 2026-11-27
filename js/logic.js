@@ -3,7 +3,7 @@
 // 모든 함수는 입력 배열을 직접 바꾸지 않고 새 배열/객체를 돌려줍니다.
 
 /** 저장 데이터·백업 파일 구조 버전. 구조를 바꾸면 올리고 storage.js의 migrate에 변환을 추가하세요. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2; // v2: 품목에 category(구매처) 추가
 export const QTY_MIN = 1;
 export const QTY_MAX = 99;
 export const HISTORY_LIMIT = 200;
@@ -12,6 +12,46 @@ export const SUGGEST_LIMIT = 5;
 export const BACKUP_APP_ID = 'grocery';
 
 const SEPARATOR = /[,，]/;
+
+// ───────── 구매처(카테고리) 탭 ─────────
+
+export const CATEGORIES = [
+  { id: 'emart', label: '이마트' },
+  { id: 'farmers', label: '파머스' },
+  { id: 'daiso', label: '다이소' },
+  { id: 'online', label: '온라인' },
+  { id: 'etc', label: '기타' },
+];
+export const DEFAULT_CATEGORY = 'emart';
+/** 카테고리가 없던 예전 데이터(v1)나 잘못된 값은 '기타'로 */
+export const FALLBACK_CATEGORY = 'etc';
+
+export function isCategory(id) {
+  return CATEGORIES.some((c) => c.id === id);
+}
+
+export function categoryLabel(id) {
+  return (CATEGORIES.find((c) => c.id === id) || CATEGORIES[CATEGORIES.length - 1]).label;
+}
+
+export function itemsInCategory(items, category) {
+  return items.filter((i) => i.category === category);
+}
+
+/** 탭에 표시할 카테고리별 미완료 개수 */
+export function countActiveByCategory(items) {
+  const counts = Object.fromEntries(CATEGORIES.map((c) => [c.id, 0]));
+  for (const i of items) if (!i.completed && i.category in counts) counts[i.category]++;
+  return counts;
+}
+
+/** 저장된 탭이 없을 때 처음 열 탭: 미완료 품목이 있는 첫 탭 → 품목이 있는 첫 탭 → 이마트 */
+export function pickInitialCategory(items) {
+  const withActive = CATEGORIES.find((c) => items.some((i) => i.category === c.id && !i.completed));
+  if (withActive) return withActive.id;
+  const withAny = CATEGORIES.find((c) => items.some((i) => i.category === c.id));
+  return withAny ? withAny.id : DEFAULT_CATEGORY;
+}
 
 // ───────── 이름 ─────────
 
@@ -90,25 +130,27 @@ export function makeId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
 
-function lastIncompleteIndex(items) {
-  for (let i = items.length - 1; i >= 0; i--) if (!items[i].completed) return i;
+function lastIncompleteIndex(items, category) {
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (!items[i].completed && items[i].category === category) return i;
+  }
   return -1;
 }
 
 /**
- * 이름 목록을 리스트에 추가.
+ * 이름 목록을 해당 카테고리(탭)에 추가. 중복 판단은 같은 카테고리 안에서만.
  * - 미완료로 이미 있으면: 그대로 두고 action 'exists'
  * - 완료로 있으면: 미완료로 되돌리고 action 'reactivated' (수량 유지)
- * - 없으면: 미완료 항목들 중 맨 아래(배열에서 마지막 미완료 바로 뒤)에 수량 1로 추가, action 'added'
+ * - 없으면: 그 탭의 미완료 항목들 중 맨 아래에 수량 1로 추가, action 'added'
  */
-export function addNames(items, names, now, genId = makeId) {
+export function addNames(items, names, now, genId = makeId, category = DEFAULT_CATEGORY) {
   const next = items.slice();
   const results = [];
   for (const raw of names) {
     const name = cleanName(raw);
     if (!name) continue;
     const key = normalizeName(name);
-    const idx = next.findIndex((it) => normalizeName(it.name) === key);
+    const idx = next.findIndex((it) => it.category === category && normalizeName(it.name) === key);
     if (idx >= 0) {
       const it = next[idx];
       if (it.completed) {
@@ -119,8 +161,8 @@ export function addNames(items, names, now, genId = makeId) {
       }
       continue;
     }
-    const item = { id: genId(), name, quantity: 1, completed: false, createdAt: now, completedAt: null };
-    next.splice(lastIncompleteIndex(next) + 1, 0, item);
+    const item = { id: genId(), name, category, quantity: 1, completed: false, createdAt: now, completedAt: null };
+    next.splice(lastIncompleteIndex(next, category) + 1, 0, item);
     results.push({ id: item.id, name, action: 'added' });
   }
   return { items: next, results };
@@ -221,8 +263,9 @@ export function restoreItems(items, removed) {
   const next = items.slice();
   const sorted = removed.slice().sort((a, b) => a.index - b.index);
   for (const { item, index } of sorted) {
-    // 그사이 같은 id나 같은 이름이 다시 생겼으면 중복을 만들지 않음
-    if (next.some((i) => i.id === item.id || isSameName(i.name, item.name))) continue;
+    // 그사이 같은 id나, 같은 탭에 같은 이름이 다시 생겼으면 중복을 만들지 않음
+    const dup = (i) => i.id === item.id || (i.category === item.category && isSameName(i.name, item.name));
+    if (next.some(dup)) continue;
     next.splice(Math.min(index, next.length), 0, item);
   }
   return next;
@@ -242,7 +285,8 @@ export function sanitizeItems(list, genId = makeId, now = Date.now()) {
     if (!isObj(raw)) continue;
     const name = cleanName(typeof raw.name === 'string' ? raw.name : '');
     if (!name) continue;
-    const key = normalizeName(name);
+    const category = isCategory(raw.category) ? raw.category : FALLBACK_CATEGORY;
+    const key = `${category}|${normalizeName(name)}`; // 같은 탭 안에서만 중복 제거
     if (names.has(key)) continue;
     names.add(key);
     let id = typeof raw.id === 'string' && raw.id ? raw.id : '';
@@ -252,6 +296,7 @@ export function sanitizeItems(list, genId = makeId, now = Date.now()) {
     out.push({
       id,
       name,
+      category,
       quantity: clampQuantity(raw.quantity),
       completed,
       createdAt: isTime(raw.createdAt) ? raw.createdAt : now,
@@ -287,14 +332,16 @@ export function sanitizeHistory(list) {
 }
 
 export function defaultSettings() {
-  return { sortCompletedToBottom: true };
+  return { sortCompletedToBottom: true, activeCategory: DEFAULT_CATEGORY };
 }
 
-export function sanitizeSettings(raw) {
+/** items: 저장된 탭이 없을 때 처음 열 탭을 고르는 데 사용 */
+export function sanitizeSettings(raw, items = []) {
   const s = defaultSettings();
   if (isObj(raw) && typeof raw.sortCompletedToBottom === 'boolean') {
     s.sortCompletedToBottom = raw.sortCompletedToBottom;
   }
+  s.activeCategory = isObj(raw) && isCategory(raw.activeCategory) ? raw.activeCategory : pickInitialCategory(items);
   return s;
 }
 
@@ -326,23 +373,30 @@ export function validateBackup(obj, genId = makeId, now = Date.now()) {
   if (!isObj(obj) || obj.app !== BACKUP_APP_ID) return fail('장보기 백업 파일이 아니에요.');
   if (!Number.isInteger(obj.version) || obj.version < 1) return fail('백업 파일의 버전 정보가 올바르지 않아요.');
   if (obj.version > SCHEMA_VERSION) return fail('더 새로운 버전의 앱에서 만든 백업이에요. 앱을 업데이트한 뒤 다시 시도해 주세요.');
-  const data = migrateBackup(obj);
-  if (!Array.isArray(data.items) || !Array.isArray(data.history)) {
+  if (!Array.isArray(obj.items) || !Array.isArray(obj.history)) {
     return fail('백업 파일의 내용이 올바르지 않아요.');
   }
+  const items = sanitizeItems(migrateItems(obj.items, obj.version), genId, now);
   return {
     ok: true,
     data: {
-      items: sanitizeItems(data.items, genId, now),
-      history: sanitizeHistory(data.history),
-      settings: sanitizeSettings(data.settings),
+      items,
+      history: sanitizeHistory(obj.history),
+      settings: sanitizeSettings(obj.settings, items),
     },
   };
 }
 
-/** 예전 버전 백업을 현재 구조로 변환. 구조가 바뀌면 여기에 단계별 변환을 추가 */
-function migrateBackup(obj) {
-  const data = { items: obj.items, history: obj.history, settings: obj.settings };
-  // 예) if (obj.version < 2) { data.items = data.items.map(...) }
-  return data;
+/**
+ * 예전 구조의 품목 배열을 현재 구조로 변환 (저장값 로드·백업 불러오기 공용).
+ * 구조가 바뀌면 여기에 단계별 변환을 추가하세요.
+ */
+export function migrateItems(items, fromVersion) {
+  if (!Array.isArray(items)) return items;
+  let out = items;
+  if (fromVersion < 2) {
+    // v1 → v2: 카테고리가 없던 품목은 '기타' 탭으로
+    out = out.map((i) => (isObj(i) ? { ...i, category: FALLBACK_CATEGORY } : i));
+  }
+  return out;
 }

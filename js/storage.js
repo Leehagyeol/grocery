@@ -3,6 +3,7 @@
 import {
   SCHEMA_VERSION,
   makeId,
+  migrateItems,
   sanitizeItems,
   sanitizeHistory,
   sanitizeSettings,
@@ -16,9 +17,7 @@ const KEYS = {
 
 /** 저장된 옛 구조를 현재 구조로 변환. SCHEMA_VERSION을 올리면 여기에 단계별 변환을 추가 */
 function migrate(name, data, version) {
-  // 예) if (version < 2 && name === 'items') data = data.map(...)
-  void name;
-  void version;
+  if (name === 'items') return migrateItems(data, version); // v1 → v2: 카테고리 없는 품목은 '기타'
   return data;
 }
 
@@ -46,10 +45,11 @@ function write(name, data) {
 }
 
 export function loadAll() {
+  const items = sanitizeItems(read('items'), makeId, Date.now());
   return {
-    items: sanitizeItems(read('items'), makeId, Date.now()),
+    items,
     history: sanitizeHistory(read('history')),
-    settings: sanitizeSettings(read('settings')),
+    settings: sanitizeSettings(read('settings'), items),
   };
 }
 

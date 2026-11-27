@@ -268,6 +268,56 @@ svg {
   transform: translateX(18px);
 }
 
+/* ───────── 구매처 탭 ───────── */
+.cat-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  margin: 0 calc(env(safe-area-inset-right) + 16px) 8px calc(env(safe-area-inset-left) + 16px);
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+
+.cat-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column; /* 이름 아래에 남은 개수 → 좁은 화면에서도 잘리지 않음 */
+  align-items: center;
+  justify-content: center;
+  padding: 3px 2px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.cat-tab[aria-selected="true"] {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.cat-tab:active:not([aria-selected="true"]) {
+  background: var(--fill-strong);
+}
+
+.cat-count {
+  display: block;
+  height: 14px; /* 개수가 없어도 줄 높이를 유지해 탭 이름 위치가 같게 */
+  font-size: 12px;
+  line-height: 14px;
+  font-weight: 700;
+  color: var(--link);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ───────── 리스트 ───────── */
 .list-wrap {
   position: relative;
@@ -742,10 +792,20 @@ svg {
   padding: 10px 8px 4px 20px;
 }
 
+.sheet-heading {
+  min-width: 0;
+}
+
 .sheet-title {
   margin: 0;
   font-size: 20px;
   font-weight: 700;
+}
+
+.sheet-dest {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .tabs {

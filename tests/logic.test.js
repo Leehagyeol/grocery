@@ -23,6 +23,13 @@ import {
   backupFileName,
   sanitizeItems,
   sanitizeHistory,
+  sanitizeSettings,
+  migrateItems,
+  CATEGORIES,
+  categoryLabel,
+  itemsInCategory,
+  countActiveByCategory,
+  pickInitialCategory,
   HISTORY_LIMIT,
   SCHEMA_VERSION,
 } from '../js/logic.js';
@@ -34,6 +41,7 @@ const seqId = () => {
 const item = (id, name, extra = {}) => ({
   id,
   name,
+  category: 'emart',
   quantity: 1,
   completed: false,
   createdAt: 0,
@@ -153,6 +161,103 @@ describe('품목 추가와 중복 방지', () => {
     assert.equal(items[0].completedAt, 50);
     const undone = setCompleted(items, 'a', false, 60);
     assert.equal(undone[0].completedAt, null);
+  });
+});
+
+describe('구매처 탭(카테고리)', () => {
+  test('탭 5개: 이마트 / 파머스 / 다이소 / 온라인 / 기타', () => {
+    assert.deepEqual(CATEGORIES.map((c) => c.label), ['이마트', '파머스', '다이소', '온라인', '기타']);
+    assert.equal(categoryLabel('daiso'), '다이소');
+  });
+  test('열린 탭으로 추가되고, 다른 탭의 같은 이름은 별개 품목', () => {
+    const items = [item('a', '우유', { category: 'farmers', quantity: 2 })];
+    const { items: next, results } = addNames(items, ['우유', '건전지'], 1, seqId(), 'daiso');
+    assert.equal(next.length, 3);
+    assert.deepEqual(results.map((r) => r.action), ['added', 'added']);
+    assert.deepEqual(itemsInCategory(next, 'daiso').map((i) => i.name), ['우유', '건전지']);
+    assert.equal(next.find((i) => i.id === 'a').quantity, 2); // 다른 탭 품목은 그대로
+  });
+  test('중복 판단과 완료 되돌리기는 같은 탭 안에서만', () => {
+    const items = [
+      item('a', '우유', { category: 'emart', completed: true, completedAt: 3 }),
+      item('b', '우유', { category: 'farmers' }),
+    ];
+    const r1 = addNames(items, ['우유'], 1, seqId(), 'farmers');
+    assert.equal(r1.results[0].action, 'exists');
+    assert.equal(r1.items[0].completed, true); // 이마트의 완료 품목은 건드리지 않음
+    const r2 = addNames(items, ['우유'], 1, seqId(), 'emart');
+    assert.equal(r2.results[0].action, 'reactivated');
+    assert.equal(r2.items.length, 2);
+  });
+  test('새 품목은 그 탭의 미완료 항목들 중 맨 아래', () => {
+    const items = [
+      item('a', 'A', { category: 'emart' }),
+      item('b', 'B', { category: 'daiso' }),
+      item('c', 'C', { category: 'emart', completed: true, completedAt: 1 }),
+      item('d', 'D', { category: 'daiso' }),
+    ];
+    const { items: next } = addNames(items, ['N'], 1, seqId(), 'emart');
+    assert.deepEqual(displayOrder(itemsInCategory(next, 'emart'), false).map((i) => i.name), ['A', 'N', 'C']);
+  });
+  test('탭별 미완료 개수', () => {
+    const items = [
+      item('a', 'A', { category: 'emart' }),
+      item('b', 'B', { category: 'emart', completed: true, completedAt: 1 }),
+      item('c', 'C', { category: 'online' }),
+      item('d', 'D', { category: 'online' }),
+    ];
+    assert.deepEqual(countActiveByCategory(items), { emart: 1, farmers: 0, daiso: 0, online: 2, etc: 0 });
+  });
+  test('처음 열 탭: 미완료가 있는 첫 탭 → 품목이 있는 첫 탭 → 이마트', () => {
+    assert.equal(pickInitialCategory([]), 'emart');
+    assert.equal(
+      pickInitialCategory([
+        item('a', 'A', { category: 'farmers', completed: true, completedAt: 1 }),
+        item('b', 'B', { category: 'etc' }),
+      ]),
+      'etc',
+    );
+    assert.equal(pickInitialCategory([item('a', 'A', { category: 'daiso', completed: true, completedAt: 1 })]), 'daiso');
+  });
+  test('설정: 저장된 탭이 올바르면 유지, 아니면 처음 열 탭 규칙', () => {
+    assert.equal(sanitizeSettings({ activeCategory: 'online' }).activeCategory, 'online');
+    assert.equal(sanitizeSettings({ activeCategory: 'nope' }, [item('a', 'A', { category: 'etc' })]).activeCategory, 'etc');
+    assert.equal(sanitizeSettings(null).activeCategory, 'emart');
+  });
+  test('예전(v1) 데이터의 품목은 모두 기타 탭으로', () => {
+    const v1 = [{ id: 'a', name: '우유', quantity: 2, completed: false }];
+    const items = sanitizeItems(migrateItems(v1, 1), seqId(), 1);
+    assert.equal(items[0].category, 'etc');
+    assert.equal(items[0].quantity, 2);
+    assert.equal(migrateItems(v1, 2), v1); // 현재 버전은 그대로
+  });
+  test('카테고리 값이 없거나 잘못되면 기타, 같은 이름도 탭이 다르면 둘 다 유지', () => {
+    const items = sanitizeItems(
+      [
+        { id: 'a', name: '우유', category: 'emart' },
+        { id: 'b', name: '우유', category: 'farmers' },
+        { id: 'c', name: '우유', category: 'emart' },
+        { id: 'd', name: '빵', category: 'mart??' },
+      ],
+      seqId(),
+      1,
+    );
+    assert.deepEqual(items.map((i) => `${i.name}@${i.category}`), ['우유@emart', '우유@farmers', '빵@etc']);
+  });
+  test('되돌리기: 다른 탭에 같은 이름이 있어도 복원', () => {
+    const items = [item('a', '우유', { category: 'emart' }), item('b', '우유', { category: 'farmers' })];
+    const { items: left, removed } = removeItems(items, (i) => i.id === 'a');
+    assert.deepEqual(restoreItems(left, removed), items);
+  });
+  test('v1 백업 불러오기: 품목은 기타 탭, 열 탭도 기타', () => {
+    const r = validateBackup(
+      { app: 'grocery', version: 1, items: [{ id: 'a', name: '우유' }], history: [], settings: { sortCompletedToBottom: true } },
+      seqId(),
+      1,
+    );
+    assert.equal(r.ok, true);
+    assert.equal(r.data.items[0].category, 'etc');
+    assert.equal(r.data.settings.activeCategory, 'etc');
   });
 });
 

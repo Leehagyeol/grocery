@@ -3,7 +3,7 @@
 // ★★★ 앱을 수정해서 다시 배포할 때는 아래 CACHE_VERSION 값을 올리세요 (예: 'v1' → 'v2') ★★★
 // 값이 바뀌면 sw.js 파일 내용이 달라져서 아이폰이 새 서비스 워커를 설치하고,
 // 이전 캐시를 지운 뒤 새 파일로 교체합니다. (앱을 다시 열면 자동으로 새로고침됨)
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 
 const CACHE_PREFIX = 'grocery-';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;

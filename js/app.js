@@ -17,6 +17,10 @@ import {
   displayOrder,
   removeItems,
   restoreItems,
+  CATEGORIES,
+  categoryLabel,
+  itemsInCategory,
+  countActiveByCategory,
 } from './logic.js';
 import { loadAll, saveItems, saveHistory, saveSettings, saveAll, requestPersist } from './storage.js';
 import { attachSwipe } from './swipe.js';
@@ -48,12 +52,18 @@ const tabFreq = $('tabFreq');
 const fileInput = $('fileInput');
 const srEl = $('sr');
 const cardTpl = $('cardTpl');
+const catTabsEl = $('catTabs');
+const sheetDest = $('sheetDest');
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const motionOK = () => !reducedMotion.matches;
 
 let state = loadAll();
 const rows = new Map(); // id → <li>
+
+// 현재 열린 구매처 탭
+const activeCat = () => state.settings.activeCategory;
+const currentItems = () => itemsInCategory(state.items, activeCat());
 
 // ───────── 상태 변경 ─────────
 
@@ -64,7 +74,7 @@ function setItems(items) {
 
 function addFromNames(names) {
   if (!names.length) return [];
-  const { items, results } = addNames(state.items, names, Date.now());
+  const { items, results } = addNames(state.items, names, Date.now(), undefined, activeCat());
   setItems(items);
   render();
   const dup = results.filter((r) => r.action !== 'added');
@@ -110,13 +120,73 @@ function deleteItem(id) {
   showToast(`‘${item.name}’ 삭제했어요`, removed);
 }
 
+// 현재 탭의 완료 항목만 정리 (다른 탭은 그대로)
 function newTrip() {
-  const { items, removed } = removeItems(state.items, (i) => i.completed);
+  const cat = activeCat();
+  const { items, removed } = removeItems(state.items, (i) => i.completed && i.category === cat);
   if (!removed.length) return;
   setItems(items);
   render();
-  showToast(`완료한 품목 ${removed.length}개를 정리했어요`, removed);
+  showToast(`${categoryLabel(cat)}에서 완료한 품목 ${removed.length}개를 정리했어요`, removed);
 }
+
+// ───────── 구매처 탭 ─────────
+
+const catTabs = new Map(); // id → { btn, count }
+
+function buildCategoryTabs() {
+  for (const c of CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cat-tab';
+    btn.id = `cat-${c.id}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-controls', 'list');
+    btn.dataset.cat = c.id;
+    const label = document.createElement('span');
+    label.textContent = c.label;
+    const count = document.createElement('span');
+    count.className = 'cat-count';
+    btn.append(label, count);
+    catTabsEl.append(btn);
+    catTabs.set(c.id, { btn, count, label: c.label });
+  }
+}
+
+function updateCategoryTabs() {
+  const counts = countActiveByCategory(state.items);
+  for (const [id, t] of catTabs) {
+    const selected = id === activeCat();
+    t.btn.setAttribute('aria-selected', String(selected));
+    t.btn.tabIndex = selected ? 0 : -1;
+    t.count.textContent = counts[id] ? String(counts[id]) : '';
+    t.btn.setAttribute('aria-label', counts[id] ? `${t.label}, 남은 품목 ${counts[id]}개` : t.label);
+  }
+  listEl.setAttribute('aria-labelledby', `cat-${activeCat()}`);
+  const label = categoryLabel(activeCat());
+  input.placeholder = `${label}에 추가 (쉼표로 여러 개)`;
+  input.setAttribute('aria-label', `${label}에 추가할 품목 입력`);
+  emptyEl.textContent = `${label}에서 살 품목을 추가해보세요`;
+}
+
+function setCategory(id) {
+  if (id === activeCat() || !catTabs.has(id)) return;
+  state.settings = { ...state.settings, activeCategory: id };
+  saveSettings(state.settings);
+  listWrap.scrollTop = 0;
+  render({ animate: false }); // 탭 전환은 애니메이션 없이 즉시
+  updateSuggest();
+}
+
+catTabsEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.cat-tab');
+  if (btn) setCategory(btn.dataset.cat);
+});
+
+// 입력 중에 탭을 바꿔도 키보드가 내려가지 않게
+catTabsEl.addEventListener('pointerdown', (e) => {
+  if (document.activeElement === input) e.preventDefault();
+});
 
 // ───────── 리스트 렌더링 ─────────
 
@@ -153,10 +223,10 @@ function updateRow(el, item) {
   r.del.setAttribute('aria-label', `${item.name} 삭제`);
 }
 
-function leaveRow(el) {
+function leaveRow(el, animate) {
   el.classList.add('leaving');
   el.style.pointerEvents = 'none';
-  if (!motionOK() || !el.animate) {
+  if (!animate || !el.animate) {
     el.remove();
     return;
   }
@@ -174,7 +244,8 @@ function leaveRow(el) {
 }
 
 function render({ animate = true } = {}) {
-  const order = displayOrder(state.items, state.settings.sortCompletedToBottom);
+  const visible = currentItems();
+  const order = displayOrder(visible, state.settings.sortCompletedToBottom);
   const flip = animate && motionOK() && !!listEl.animate;
 
   // FLIP: 바뀌기 전 위치 기록
@@ -185,7 +256,7 @@ function render({ animate = true } = {}) {
   for (const [id, el] of rows) {
     if (!ids.has(id)) {
       rows.delete(id);
-      leaveRow(el);
+      leaveRow(el, flip);
     }
   }
 
@@ -236,8 +307,9 @@ function render({ animate = true } = {}) {
   }
 
   emptyEl.hidden = order.length > 0;
-  newTripBtn.disabled = !state.items.some((i) => i.completed);
+  newTripBtn.disabled = !visible.some((i) => i.completed);
   sortToggle.setAttribute('aria-checked', String(state.settings.sortCompletedToBottom));
+  updateCategoryTabs();
   if (sheetOpen) renderSheet();
 }
 
@@ -371,7 +443,7 @@ addBtn.addEventListener('click', () => {
 function updateSuggest() {
   const value = input.value;
   const query = hasSeparator(value) ? lastToken(value) : value.trim();
-  const list = document.activeElement === input && query ? suggest(state.history, state.items, query) : [];
+  const list = document.activeElement === input && query ? suggest(state.history, currentItems(), query) : [];
   if (!list.length) {
     suggestEl.hidden = true;
     suggestEl.replaceChildren();
@@ -536,7 +608,9 @@ function renderSheet() {
   const entries = sheetTab === 'recent' ? recentList(state.history) : frequentList(state.history);
   sheetEmpty.hidden = entries.length > 0;
   sheetList.hidden = entries.length === 0;
-  const active = new Set(state.items.filter((i) => !i.completed).map((i) => normalizeName(i.name)));
+  sheetDest.textContent = `누르면 ${categoryLabel(activeCat())}에 추가돼요`;
+  // "목록에 있음"은 현재 탭 기준
+  const active = new Set(currentItems().filter((i) => !i.completed).map((i) => normalizeName(i.name)));
   const rowsHtml = entries.map((h) => {
     const li = document.createElement('li');
     const b = document.createElement('button');
@@ -650,6 +724,7 @@ function registerServiceWorker() {
 // ───────── 시작 ─────────
 
 setupViewport();
+buildCategoryTabs();
 render({ animate: false });
 requestPersist();
 registerServiceWorker();

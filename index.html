@@ -39,8 +39,11 @@
       </div>
     </header>
 
+    <!-- 구매처 탭: 버튼은 js/app.js가 logic.js의 CATEGORIES로 만듦 -->
+    <nav id="catTabs" class="cat-tabs" role="tablist" aria-label="구매처"></nav>
+
     <main id="listWrap" class="list-wrap">
-      <ul id="list" class="list" aria-label="장보기 목록"></ul>
+      <ul id="list" class="list" role="tabpanel"></ul>
       <p id="empty" class="empty">장볼 품목을 추가해보세요</p>
     </main>
 
@@ -64,7 +67,10 @@
     <div id="sheetBackdrop" class="sheet-backdrop"></div>
     <section id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <div class="sheet-head">
-        <h2 id="sheetTitle" class="sheet-title">최근 항목</h2>
+        <div class="sheet-heading">
+          <h2 id="sheetTitle" class="sheet-title">최근 항목</h2>
+          <p id="sheetDest" class="sheet-dest"></p>
+        </div>
         <button id="sheetClose" class="btn-text" type="button">닫기</button>
       </div>
       <div class="tabs" role="tablist" aria-label="정렬 방식">
