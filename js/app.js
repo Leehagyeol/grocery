@@ -21,6 +21,10 @@ import {
   categoryLabel,
   itemsInCategory,
   countActiveByCategory,
+  moveItem,
+  undoMove,
+  withRo,
+  josa,
 } from './logic.js';
 import { loadAll, saveItems, saveHistory, saveSettings, saveAll, requestPersist } from './storage.js';
 import { attachSwipe } from './swipe.js';
@@ -54,6 +58,10 @@ const srEl = $('sr');
 const cardTpl = $('cardTpl');
 const catTabsEl = $('catTabs');
 const sheetDest = $('sheetDest');
+const moveSheet = $('moveSheet');
+const moveName = $('moveName');
+const moveList = $('moveList');
+const moveClose = $('moveClose');
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const motionOK = () => !reducedMotion.matches;
@@ -117,7 +125,22 @@ function deleteItem(id) {
   const { items, removed } = removeItems(state.items, (i) => i.id === id);
   setItems(items);
   render();
-  showToast(`‘${item.name}’ 삭제했어요`, removed);
+  showToast(`‘${item.name}’ 삭제했어요`, () => restoreItems(state.items, removed));
+}
+
+function moveToCategory(id, category) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  const r = moveItem(state.items, id, category);
+  if (!r.moved) {
+    if (r.reason === 'duplicate') {
+      showToast(`${categoryLabel(category)}에 이미 ‘${item.name}’${josa(item.name, '이', '가')} 있어요`);
+    }
+    return;
+  }
+  setItems(r.items);
+  render();
+  showToast(`‘${item.name}’ → ${withRo(categoryLabel(category))} 옮겼어요`, () => undoMove(state.items, id, r.from));
 }
 
 // 현재 탭의 완료 항목만 정리 (다른 탭은 그대로)
@@ -127,7 +150,9 @@ function newTrip() {
   if (!removed.length) return;
   setItems(items);
   render();
-  showToast(`${categoryLabel(cat)}에서 완료한 품목 ${removed.length}개를 정리했어요`, removed);
+  showToast(`${categoryLabel(cat)}에서 완료한 품목 ${removed.length}개를 정리했어요`, () =>
+    restoreItems(state.items, removed),
+  );
 }
 
 // ───────── 구매처 탭 ─────────
@@ -195,6 +220,7 @@ function createRow(item) {
   el.dataset.id = item.id;
   el._r = {
     check: el.querySelector('.check'),
+    nameBtn: el.querySelector('.name-btn'),
     name: el.querySelector('.name'),
     minus: el.querySelector('.minus'),
     plus: el.querySelector('.plus'),
@@ -212,6 +238,7 @@ function updateRow(el, item) {
   el._key = key;
   el.classList.toggle('done', item.completed);
   r.name.textContent = item.name;
+  r.nameBtn.setAttribute('aria-label', `${item.name}, 다른 구매처로 옮기기`);
   r.check.setAttribute('aria-checked', String(item.completed));
   r.check.setAttribute('aria-label', `${item.name} 완료`);
   r.num.textContent = String(item.quantity);
@@ -345,6 +372,7 @@ listEl.addEventListener('click', (e) => {
   else if (btn.classList.contains('plus')) changeQty(id, +1);
   else if (btn.classList.contains('minus')) changeQty(id, -1);
   else if (btn.classList.contains('del')) deleteItem(id);
+  else if (btn.classList.contains('name-btn')) openMoveSheet(id);
 });
 
 attachSwipe(listEl, {
@@ -487,13 +515,13 @@ suggestEl.addEventListener('click', (e) => {
 // ───────── 되돌리기 알림 ─────────
 
 let toastTimer = 0;
-let undoRemoved = null;
+let undoAction = null; // 되돌리기: 현재 items를 받아 되돌린 items를 돌려주는 함수
 
-function showToast(message, removed = null) {
+function showToast(message, undo = null) {
   clearTimeout(toastTimer);
-  undoRemoved = removed;
+  undoAction = undo;
   toastMsg.textContent = message;
-  toastUndo.hidden = !removed;
+  toastUndo.hidden = !undo;
   toastEl.classList.add('show');
   toastTimer = setTimeout(hideToast, 4000);
 }
@@ -501,14 +529,14 @@ function showToast(message, removed = null) {
 function hideToast() {
   clearTimeout(toastTimer);
   toastEl.classList.remove('show');
-  undoRemoved = null;
+  undoAction = null;
 }
 
 toastUndo.addEventListener('click', () => {
-  if (!undoRemoved) return;
-  const removed = undoRemoved;
+  if (!undoAction) return;
+  const undo = undoAction;
   hideToast();
-  setItems(restoreItems(state.items, removed));
+  setItems(undo());
   render();
 });
 
@@ -583,6 +611,7 @@ function openSheet() {
   sheetOpen = true;
   addedInSheet = new Set();
   app.classList.add('sheet-open');
+  sheetEl.classList.add('open');
   renderSheet();
   sheetList.scrollTop = 0;
   sheetClose.focus({ preventScroll: true });
@@ -592,6 +621,7 @@ function closeSheet() {
   if (!sheetOpen) return;
   sheetOpen = false;
   app.classList.remove('sheet-open');
+  sheetEl.classList.remove('open');
   recentBtn.focus({ preventScroll: true });
 }
 
@@ -645,7 +675,10 @@ function renderSheet() {
 
 recentBtn.addEventListener('click', openSheet);
 sheetClose.addEventListener('click', closeSheet);
-sheetBackdrop.addEventListener('click', closeSheet);
+sheetBackdrop.addEventListener('click', () => {
+  closeSheet();
+  closeMoveSheet();
+});
 tabRecent.addEventListener('click', () => setTab('recent'));
 tabFreq.addEventListener('click', () => setTab('freq'));
 
@@ -656,6 +689,62 @@ sheetList.addEventListener('click', (e) => {
   if (!entry) return;
   addedInSheet.add(entry.key);
   addFromNames([entry.name]); // render()가 시트도 다시 그림
+});
+
+// ───────── 구매처 옮기기 시트 ─────────
+
+let moveId = null;
+
+function openMoveSheet(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  setMenu(false);
+  moveId = id;
+  moveName.textContent = `‘${item.name}’${josa(item.name, '을', '를')} 옮길 곳을 고르세요`;
+  const rowsEls = CATEGORIES.map((c) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sheet-row';
+    b.dataset.cat = c.id;
+    const name = document.createElement('span');
+    name.className = 'sr-name';
+    name.textContent = c.label;
+    b.append(name);
+    if (c.id === item.category) {
+      const s = document.createElement('span');
+      s.className = 'sr-status';
+      s.textContent = '지금 여기';
+      b.append(s);
+      b.disabled = true;
+    }
+    li.append(b);
+    return li;
+  });
+  moveList.replaceChildren(...rowsEls);
+  app.classList.add('sheet-open');
+  moveSheet.classList.add('open');
+  moveClose.focus({ preventScroll: true });
+}
+
+function closeMoveSheet({ restoreFocus = true } = {}) {
+  if (moveId === null) return;
+  const id = moveId;
+  moveId = null;
+  moveSheet.classList.remove('open');
+  if (!sheetOpen) app.classList.remove('sheet-open');
+  // 취소했으면 포커스를 원래 카드의 이름 버튼으로 돌려줌
+  if (restoreFocus) rows.get(id)?.querySelector('.name-btn')?.focus({ preventScroll: true });
+}
+
+moveClose.addEventListener('click', () => closeMoveSheet());
+
+moveList.addEventListener('click', (e) => {
+  const b = e.target.closest('.sheet-row');
+  if (!b || b.disabled || moveId === null) return;
+  const id = moveId;
+  closeMoveSheet({ restoreFocus: false }); // 옮긴 카드는 이 탭에서 사라짐
+  moveToCategory(id, b.dataset.cat);
 });
 
 // 시트가 열려 있을 때 배경이 끌려 움직이지 않게
@@ -701,7 +790,7 @@ function registerServiceWorker() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController) return; // 첫 설치 때는 새로고침 불필요
       // 입력 중이거나 시트를 보고 있으면 앱이 백그라운드로 갈 때 새로고침
-      if (!input.value && !sheetOpen) reloadNow();
+      if (!input.value && !sheetOpen && moveId === null) reloadNow();
       else {
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'hidden') reloadNow();

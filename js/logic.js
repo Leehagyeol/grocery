@@ -45,6 +45,64 @@ export function countActiveByCategory(items) {
   return counts;
 }
 
+/** 마지막 글자의 받침 번호 (0: 받침 없음, 8: ㄹ). 한글이 아니면 -1 */
+function lastJong(word) {
+  const s = String(word ?? '');
+  const code = s.charCodeAt(s.length - 1);
+  return code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 : -1;
+}
+
+/** 받침에 맞는 조사: josa('우유', '을', '를') → '를'. 한글이 아니면 '을(를)' */
+export function josa(word, withBatchim, withoutBatchim) {
+  const j = lastJong(word);
+  if (j < 0) return `${withBatchim}(${withoutBatchim})`;
+  return j === 0 ? withoutBatchim : withBatchim;
+}
+
+/** "다이소로", "온라인으로" — 받침 유무에 맞춰 로/으로 (ㄹ 받침은 '로') */
+export function withRo(word) {
+  const s = String(word ?? '');
+  const j = lastJong(s);
+  if (j < 0) return `${s}(으)로`;
+  return s + (j === 0 || j === 8 ? '로' : '으로');
+}
+
+/**
+ * 품목을 다른 구매처 탭으로 옮김. 수량·완료 여부는 그대로.
+ * 옮긴 탭에서는 (미완료면) 미완료 항목들 중 맨 아래, (완료면) 맨 뒤에 놓임.
+ * 반환: { items, moved: true, from: { category, index } }
+ *     | { items, moved: false, reason: 'same' | 'missing' | 'duplicate' }
+ */
+export function moveItem(items, id, category) {
+  const index = items.findIndex((i) => i.id === id);
+  if (index < 0 || !isCategory(category)) return { items, moved: false, reason: 'missing' };
+  const item = items[index];
+  if (item.category === category) return { items, moved: false, reason: 'same' };
+  if (items.some((i) => i.category === category && isSameName(i.name, item.name))) {
+    return { items, moved: false, reason: 'duplicate' };
+  }
+  const next = items.slice();
+  next.splice(index, 1);
+  const movedItem = { ...item, category };
+  const at = item.completed ? next.length : lastIncompleteIndex(next, category) + 1;
+  next.splice(at, 0, movedItem);
+  return { items: next, moved: true, from: { category: item.category, index } };
+}
+
+/** moveItem 되돌리기: 원래 탭의 원래 위치로 (그사이 원래 탭에 같은 이름이 생겼으면 그대로 둠) */
+export function undoMove(items, id, from) {
+  const index = items.findIndex((i) => i.id === id);
+  if (index < 0) return items;
+  const item = items[index];
+  if (items.some((i) => i.id !== id && i.category === from.category && isSameName(i.name, item.name))) {
+    return items;
+  }
+  const next = items.slice();
+  next.splice(index, 1);
+  next.splice(Math.min(from.index, next.length), 0, { ...item, category: from.category });
+  return next;
+}
+
 /** 저장된 탭이 없을 때 처음 열 탭: 미완료 품목이 있는 첫 탭 → 품목이 있는 첫 탭 → 이마트 */
 export function pickInitialCategory(items) {
   const withActive = CATEGORIES.find((c) => items.some((i) => i.category === c.id && !i.completed));

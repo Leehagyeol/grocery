@@ -480,8 +480,23 @@ svg {
   transform: scale(0.86);
 }
 
-.name {
+/* 품목 이름: 누르면 구매처 옮기기 */
+.name-btn {
   flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.name-btn:active {
+  background: var(--fill);
+}
+
+.name {
+  display: block;
   min-width: 0;
   padding: 0 6px 0 2px;
   overflow: hidden;
@@ -779,10 +794,18 @@ svg {
   transition: opacity 240ms ease;
 }
 
-.app.sheet-open .sheet {
+.sheet.open {
   transform: none;
   visibility: visible;
   transition: transform 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sheet-compact {
+  min-height: 0;
+}
+
+.sheet-compact .sheet-list {
+  padding-top: 8px;
 }
 
 .sheet-head {

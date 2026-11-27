@@ -30,6 +30,10 @@ import {
   itemsInCategory,
   countActiveByCategory,
   pickInitialCategory,
+  moveItem,
+  undoMove,
+  withRo,
+  josa,
   HISTORY_LIMIT,
   SCHEMA_VERSION,
 } from '../js/logic.js';
@@ -258,6 +262,63 @@ describe('구매처 탭(카테고리)', () => {
     assert.equal(r.ok, true);
     assert.equal(r.data.items[0].category, 'etc');
     assert.equal(r.data.settings.activeCategory, 'etc');
+  });
+});
+
+describe('다른 탭으로 옮기기', () => {
+  const base = () => [
+    item('a', '우유', { category: 'emart', quantity: 3 }),
+    item('b', '빵', { category: 'emart' }),
+    item('c', '건전지', { category: 'daiso' }),
+    item('d', '컵', { category: 'daiso', completed: true, completedAt: 5 }),
+  ];
+  test('옮기면 수량·완료 여부 유지, 옮긴 탭의 미완료 맨 아래', () => {
+    const r = moveItem(base(), 'a', 'daiso');
+    assert.equal(r.moved, true);
+    assert.deepEqual(r.from, { category: 'emart', index: 0 });
+    const moved = r.items.find((i) => i.id === 'a');
+    assert.equal(moved.category, 'daiso');
+    assert.equal(moved.quantity, 3);
+    assert.deepEqual(displayOrder(itemsInCategory(r.items, 'daiso'), false).map((i) => i.name), ['건전지', '우유', '컵']);
+    assert.deepEqual(itemsInCategory(r.items, 'emart').map((i) => i.name), ['빵']);
+  });
+  test('완료 항목도 완료 상태 그대로 옮김', () => {
+    const r = moveItem(base(), 'd', 'online');
+    const moved = r.items.find((i) => i.id === 'd');
+    assert.equal(moved.category, 'online');
+    assert.equal(moved.completed, true);
+    assert.equal(moved.completedAt, 5);
+  });
+  test('옮길 탭에 같은 이름이 있으면 옮기지 않음', () => {
+    const items = [...base(), item('e', ' 우유 ', { category: 'farmers', completed: true, completedAt: 1 })];
+    const r = moveItem(items, 'a', 'farmers');
+    assert.equal(r.moved, false);
+    assert.equal(r.reason, 'duplicate');
+    assert.equal(r.items, items);
+  });
+  test('같은 탭·없는 id·잘못된 탭은 아무것도 안 함', () => {
+    const items = base();
+    assert.equal(moveItem(items, 'a', 'emart').reason, 'same');
+    assert.equal(moveItem(items, 'zz', 'daiso').reason, 'missing');
+    assert.equal(moveItem(items, 'a', 'mart??').reason, 'missing');
+  });
+  test('되돌리기: 원래 탭의 원래 위치로', () => {
+    const items = base();
+    const r = moveItem(items, 'b', 'online');
+    assert.deepEqual(undoMove(r.items, 'b', r.from), items);
+  });
+  test('되돌리기 전에 원래 탭에 같은 이름이 생겼으면 그대로 둠', () => {
+    const r = moveItem(base(), 'b', 'online');
+    const withDup = [...r.items, item('z', '빵', { category: 'emart' })];
+    assert.equal(undoMove(withDup, 'b', r.from), withDup);
+  });
+  test('조사: 로/으로, 을/를, 이/가', () => {
+    assert.deepEqual(['이마트', '파머스', '다이소', '온라인', '기타'].map(withRo), ['이마트로', '파머스로', '다이소로', '온라인으로', '기타로']);
+    assert.equal(withRo('서울'), '서울로');
+    assert.equal(josa('우유', '을', '를'), '를');
+    assert.equal(josa('계란', '을', '를'), '을');
+    assert.equal(josa('두부', '이', '가'), '가');
+    assert.equal(josa('Milk', '을', '를'), '을(를)');
   });
 });
 

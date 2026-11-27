@@ -81,6 +81,18 @@
       <p id="sheetEmpty" class="sheet-empty" hidden>아직 완료한 품목이 없어요</p>
     </section>
 
+    <!-- 품목 이름을 누르면 열리는 구매처 옮기기 시트 -->
+    <section id="moveSheet" class="sheet sheet-compact" role="dialog" aria-modal="true" aria-labelledby="moveTitle">
+      <div class="sheet-head">
+        <div class="sheet-heading">
+          <h2 id="moveTitle" class="sheet-title">구매처 옮기기</h2>
+          <p id="moveName" class="sheet-dest"></p>
+        </div>
+        <button id="moveClose" class="btn-text" type="button">닫기</button>
+      </div>
+      <ul id="moveList" class="sheet-list"></ul>
+    </section>
+
     <div id="sr" class="sr-only" aria-live="polite"></div>
   </div>
 
@@ -103,7 +115,7 @@
             <g class="tick"><circle cx="14" cy="14" r="12.5"/><path d="M8.6 14.4l3.6 3.6 7.2-7.6"/></g>
           </svg>
         </button>
-        <span class="name"></span>
+        <button class="name-btn" type="button" aria-haspopup="dialog"><span class="name"></span></button>
         <div class="qty">
           <button class="qty-btn minus" type="button">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 12h12"/></svg>
